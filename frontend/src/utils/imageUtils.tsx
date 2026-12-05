@@ -1,12 +1,14 @@
 import {useState} from "react";
 import { useLanguage } from "../i18n/LanguageContext";
+import { apiBaseUrl } from "../api/client";
 
-const API_BASE_URL = 'http://localhost:8080/api';
+// Same base as API calls: relative "/api" in production, so images load from any client machine.
+const API_BASE_URL = apiBaseUrl.replace(/\/+$/, '');
 
 /**
  * Převede cestu z databáze na URL pro frontend
  * @param imagePath - cesta z databáze (např. "/static/images/sample_s1.png")
- * @returns URL pro frontend (např. "http://localhost:8080/api/images/sample_s1.png")
+ * @returns URL pro frontend (např. "/api/images/sample_s1.png")
  */
 export const getImageUrl = (imagePath: string | null | undefined): string | null => {
     if (!imagePath || imagePath === 'N/A' || imagePath.trim() === '') {

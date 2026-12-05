@@ -1,5 +1,6 @@
 package cz.amv.hartmann.controller;
 
+import cz.amv.hartmann.config.DefectOverlayProperties;
 import cz.amv.hartmann.domain.Item;
 import cz.amv.hartmann.domain.Order;
 import cz.amv.hartmann.dto.*;
@@ -35,6 +36,7 @@ public class ApiController {
     private final AppUserService appUserService;
     private final OrderService orderService;
     private final OrderCsvService orderCsvService;
+    private final DefectOverlayProperties defectOverlayProperties;
 
     @GetMapping("/dashboard/order/{id}/export.csv")
     public ResponseEntity<byte[]> exportOrderCsv(@PathVariable Long id) {
@@ -359,6 +361,11 @@ public class ApiController {
                 "statuses", List.of("OK", "NOK", "ERROR"),
                 "types", orderService.findAllTypes()
         ));
+    }
+
+    @GetMapping("/dashboard/defect-overlay-config")
+    public Map<Integer, DefectOverlayProperties.StationOverlay> getDefectOverlayConfig() {
+        return defectOverlayProperties.resolvedStations();
     }
 
     @GetMapping("/dashboard/orderDetailWithItems/{id}")

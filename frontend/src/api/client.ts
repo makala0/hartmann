@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-const apiBaseUrl =
+export const apiBaseUrl =
     process.env.REACT_APP_API_BASE_URL ||
     (window.location.port === '3000' ? 'http://localhost:8080/api' : '/api');
 
