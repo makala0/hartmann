@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+    Alert,
     Badge,
     Card,
     Checkbox,
@@ -10,6 +11,8 @@ import {
     Row,
     Space,
     Spin,
+    Switch,
+    Table,
     Tag,
     Typography,
     message,
@@ -18,89 +21,29 @@ import {
 import { AlertOutlined, CameraOutlined, CheckCircleOutlined, CloseCircleOutlined, ExclamationCircleOutlined, ToolOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import apiClient from '../api/client';
+import { useDefectOverlayConfig } from '../api/defectOverlayConfig';
 import ItemCommentEditor from './ItemCommentEditor';
 import ItemPrioritySummary from './ItemPrioritySummary';
 import type { Defect, Item } from '../types';
 import { getImageUrl } from '../utils/imageUtils';
+import {
+    computeDefectBox,
+    DefectBox,
+    groupDefectsByStation,
+    ImageSize,
+    STATIONS,
+    StationOverlayConfig,
+    toDrawableBox,
+} from '../utils/defectGeometry';
 import { useLanguage } from '../i18n/LanguageContext';
 import { CRITICAL_NOTIFICATIONS_CHANGED_EVENT } from './CriticalNotificationsBanner';
 
 const { Text } = Typography;
 
-const normalizeStation = (station: string | undefined): string => (station || '').toLowerCase().replace(/[^0-9a-z]/g, '');
-
-const toFiniteNumber = (value: unknown): number | null => {
-    if (typeof value === 'number') {
-        return Number.isFinite(value) ? value : null;
-    }
-
-    if (typeof value === 'string') {
-        const normalizedValue = value.trim().replace(',', '.');
-
-        if (normalizedValue === '') {
-            return null;
-        }
-
-        const parsedValue = Number(normalizedValue);
-        return Number.isFinite(parsedValue) ? parsedValue : null;
-    }
-
-    return null;
-};
-
 const isPositiveFinite = (value: number) => Number.isFinite(value) && value > 0;
 
-interface ImageSize {
-    width: number;
-    height: number;
-}
-
-interface DefectBox {
-    left: number;
-    top: number;
-    width: number;
-    height: number;
-}
-
-const DEFECT_MIN_MARKER_SIZE = 1;
 const DEFECT_STROKE_COLOR = '#ff1f1f';
 const DEFECT_FILL_COLOR = 'rgba(255, 31, 31, 0.12)';
-
-const getDefectBox = (defect: Defect, imageSize: ImageSize): DefectBox => {
-    const rawPositionX = toFiniteNumber(defect.positionX) || 0;
-    const rawPositionY = toFiniteNumber(defect.positionY) || 0;
-    const rawWidth = toFiniteNumber(defect.width) || 0;
-    const rawHeight = toFiniteNumber(defect.height) || 0;
-    const width = normalizeDefectSize(rawWidth, imageSize.width);
-    const height = normalizeDefectSize(rawHeight, imageSize.height);
-    const centerX = normalizeDefectCoordinate(rawPositionX, imageSize.width);
-    const centerY = normalizeDefectCoordinate(rawPositionY, imageSize.height);
-
-    return {
-        left: clamp(centerX - (width / 2), 0, imageSize.width - width),
-        top: clamp(centerY - (height / 2), 0, imageSize.height - height),
-        width,
-        height,
-    };
-};
-
-const normalizeDefectCoordinate = (value: number, max: number): number => {
-    if (Math.abs(value) <= 1) {
-        return value * max;
-    }
-
-    if (Math.abs(value) <= 100) {
-        return (value / 100) * max;
-    }
-
-    return clamp(value, 0, max);
-};
-
-const normalizeDefectSize = (value: number, max: number): number => {
-    const normalizedSize = Math.abs(value) <= 1 ? value * max : value;
-
-    return clamp(normalizedSize, DEFECT_MIN_MARKER_SIZE, max);
-};
 
 const drawDefectBox = (context: CanvasRenderingContext2D, box: DefectBox) => {
     context.save();
@@ -109,12 +52,14 @@ const drawDefectBox = (context: CanvasRenderingContext2D, box: DefectBox) => {
     context.lineWidth = Math.max(1, Math.min(4, Math.min(box.width, box.height) / 5));
     context.fillRect(box.left, box.top, box.width, box.height);
     context.strokeRect(box.left, box.top, box.width, box.height);
-
     context.restore();
 };
 
-const createDefectImageUrl = (image: HTMLImageElement, defects: Defect[]): string => {
-    const imageSize = { width: image.naturalWidth, height: image.naturalHeight };
+const createDefectImageUrl = (
+    image: HTMLImageElement,
+    imageSize: ImageSize,
+    boxes: DefectBox[],
+): string => {
     const canvas = document.createElement('canvas');
     canvas.width = imageSize.width;
     canvas.height = imageSize.height;
@@ -126,9 +71,27 @@ const createDefectImageUrl = (image: HTMLImageElement, defects: Defect[]): strin
     }
 
     context.drawImage(image, 0, 0, imageSize.width, imageSize.height);
-    defects.forEach((defect) => drawDefectBox(context, getDefectBox(defect, imageSize)));
+    boxes.forEach((box) => drawDefectBox(context, box));
 
     return canvas.toDataURL('image/png');
+};
+
+const getDrawableBoxes = (defects: Defect[], imageSize: ImageSize, config: StationOverlayConfig) => {
+    const boxes: DefectBox[] = [];
+    let skipped = 0;
+
+    defects.forEach((defect) => {
+        const box = computeDefectBox(defect, imageSize, config);
+        const drawable = box && toDrawableBox(box, imageSize);
+
+        if (drawable) {
+            boxes.push(drawable);
+        } else {
+            skipped += 1;
+        }
+    });
+
+    return { boxes, skipped };
 };
 
 const SafeImage: React.FC<{
@@ -137,18 +100,20 @@ const SafeImage: React.FC<{
     height?: number | string;
     preview?: boolean;
     defects?: Defect[];
-}> = ({ imagePath, alt, height = 200, preview = true, defects = [] }) => {
+    overlayConfig?: StationOverlayConfig | null;
+    onImageSize?: (size: ImageSize | null) => void;
+}> = ({ imagePath, alt, height = 200, preview = true, defects, overlayConfig, onImageSize }) => {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(false);
     const [renderedImageUrl, setRenderedImageUrl] = useState<string | null>(null);
     const imageUrl = getImageUrl(imagePath);
     const { t } = useLanguage();
-    const previewDefects = useMemo(() => defects.filter((defect) => isValidDefect(defect)), [defects]);
 
     useEffect(() => {
         if (!imageUrl) {
             setLoading(false);
             setRenderedImageUrl(null);
+            onImageSize?.(null);
             return;
         }
 
@@ -169,15 +134,23 @@ const SafeImage: React.FC<{
             }
 
             const imageSize = { width: image.naturalWidth, height: image.naturalHeight };
+            const hasSize = isPositiveFinite(imageSize.width) && isPositiveFinite(imageSize.height);
+            onImageSize?.(hasSize ? imageSize : null);
 
-            if (!isPositiveFinite(imageSize.width) || !isPositiveFinite(imageSize.height) || previewDefects.length === 0) {
+            if (!hasSize || !overlayConfig || !defects || defects.length === 0) {
                 setRenderedImageUrl(imageUrl);
                 setLoading(false);
                 return;
             }
 
+            const { boxes, skipped } = getDrawableBoxes(defects, imageSize, overlayConfig);
+
+            if (skipped > 0) {
+                console.warn(`${alt}: ${skipped} defect(s) not drawn (invalid data or outside the image).`);
+            }
+
             try {
-                setRenderedImageUrl(createDefectImageUrl(image, previewDefects));
+                setRenderedImageUrl(boxes.length > 0 ? createDefectImageUrl(image, imageSize, boxes) : imageUrl);
             } catch (canvasError) {
                 console.error('Failed to render defect overlay:', canvasError);
                 setRenderedImageUrl(imageUrl);
@@ -191,6 +164,7 @@ const SafeImage: React.FC<{
                 return;
             }
 
+            onImageSize?.(null);
             setError(true);
             setLoading(false);
         };
@@ -200,7 +174,7 @@ const SafeImage: React.FC<{
         return () => {
             cancelled = true;
         };
-    }, [imageUrl, previewDefects]);
+    }, [imageUrl, defects, overlayConfig, alt, onImageSize]);
 
     if (!imageUrl || error) {
         return (
@@ -259,21 +233,79 @@ const isCrossOriginUrl = (url: string): boolean => {
     }
 };
 
-const isValidDefect = (defect: Defect) => {
-    const positionX = toFiniteNumber(defect.positionX);
-    const positionY = toFiniteNumber(defect.positionY);
-    const width = toFiniteNumber(defect.width);
-    const height = toFiniteNumber(defect.height);
+const formatNumber = (value: unknown): string => {
+    if (value === null || value === undefined || value === '') {
+        return '–';
+    }
 
-    return positionX !== null
-        && positionY !== null
-        && width !== null
-        && height !== null
-        && width > 0
-        && height > 0;
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? String(Math.round(numeric * 1000) / 1000) : String(value);
 };
 
-const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+const formatOverlayConfig = (config: StationOverlayConfig): string => [
+    config.units,
+    config.anchor,
+    config.mirrorX ? 'mirror X' : null,
+    config.mirrorY ? 'mirror Y' : null,
+].filter(Boolean).join(' · ');
+
+/** Raw stored values next to the computed box, for checking the overlay configuration against real data. */
+const DefectDiagnostics: React.FC<{
+    defects: Defect[];
+    imageSize: ImageSize | null;
+    config: StationOverlayConfig | null;
+}> = ({ defects, imageSize, config }) => {
+    const { t } = useLanguage();
+
+    const rows = defects.map((defect, index) => {
+        const box = imageSize && config ? computeDefectBox(defect, imageSize, config) : null;
+        const drawable = box && imageSize ? toDrawableBox(box, imageSize) : null;
+        let computed = '–';
+
+        if (imageSize && config) {
+            computed = !box
+                ? t('itemDetail.defectInvalid')
+                : !drawable
+                    ? t('itemDetail.defectOutside')
+                    : `${Math.round(box.left)}, ${Math.round(box.top)} · ${Math.round(box.width)}×${Math.round(box.height)}`;
+        }
+
+        return { key: defect.id ?? index, defect, computed, outside: Boolean(box) && !drawable };
+    });
+
+    return (
+        <Space direction="vertical" size={4} style={{ width: '100%', marginTop: 8 }}>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+                {t('itemDetail.defectImageSize')}: {imageSize ? `${imageSize.width}×${imageSize.height} px` : '–'}
+                {' · '}
+                {t('itemDetail.defectSettings')}: {config ? formatOverlayConfig(config) : '–'}
+            </Text>
+            {defects.length === 0 ? (
+                <Text type="secondary" style={{ fontSize: 12 }}>{t('itemDetail.defectNone')}</Text>
+            ) : (
+                <Table
+                    size="small"
+                    pagination={false}
+                    scroll={{ x: true }}
+                    dataSource={rows}
+                    columns={[
+                        { title: 'type', key: 'type', render: (_, row) => row.defect.type },
+                        { title: 'station', key: 'station', render: (_, row) => row.defect.station },
+                        { title: 'x', key: 'x', render: (_, row) => formatNumber(row.defect.positionX) },
+                        { title: 'y', key: 'y', render: (_, row) => formatNumber(row.defect.positionY) },
+                        { title: 'w', key: 'w', render: (_, row) => formatNumber(row.defect.width) },
+                        { title: 'h', key: 'h', render: (_, row) => formatNumber(row.defect.height) },
+                        {
+                            title: t('itemDetail.defectComputed'),
+                            key: 'computed',
+                            render: (_, row) => (row.outside ? <Text type="danger">{row.computed}</Text> : row.computed),
+                        },
+                    ]}
+                />
+            )}
+        </Space>
+    );
+};
 
 interface ItemDetailContentProps {
     item: Item;
@@ -282,20 +314,22 @@ interface ItemDetailContentProps {
 
 const ItemDetailContent: React.FC<ItemDetailContentProps> = ({ item, onItemChange }) => {
     const [savingFlag, setSavingFlag] = useState<'attentionFlag' | 'criticalFlag' | null>(null);
+    const [showDefectDiagnostics, setShowDefectDiagnostics] = useState(false);
+    const [imageSizes, setImageSizes] = useState<Record<number, ImageSize | null>>({});
+    const overlayConfig = useDefectOverlayConfig();
     const { t } = useLanguage();
-    const defectsByStation = useMemo(() => {
-        return (item.defects || []).reduce<Record<string, Defect[]>>((acc, defect) => {
-            const station = normalizeStation(defect.station);
-            acc[station] = [...(acc[station] || []), defect];
-            return acc;
-        }, {});
-    }, [item.defects]);
-
-    const getDefectsForStation = (stationNumber: number): Defect[] => {
-        return Object.entries(defectsByStation)
-            .filter(([station]) => station === String(stationNumber) || station.endsWith(String(stationNumber)))
-            .flatMap(([, defects]) => defects);
-    };
+    const groupedDefects = useMemo(() => groupDefectsByStation(item.defects), [item.defects]);
+    const imageSizeHandlers = useMemo(() => Object.fromEntries(STATIONS.map((station) => [
+        station,
+        (size: ImageSize | null) => setImageSizes((current) => (
+            current[station]?.width === size?.width && current[station]?.height === size?.height
+                ? current
+                : { ...current, [station]: size }
+        )),
+    ])) as Record<number, (size: ImageSize | null) => void>, []);
+    const unassignedStations = useMemo(() => Array.from(new Set(
+        groupedDefects.unassigned.map((defect) => `"${defect.station ?? ''}"`),
+    )).join(', '), [groupedDefects]);
 
     const getStatusColor = (status: string) => {
         switch (status?.toUpperCase()) {
@@ -515,22 +549,49 @@ const ItemDetailContent: React.FC<ItemDetailContentProps> = ({ item, onItemChang
             </Col>
             <Col xs={24} flex="1 1 600px" style={{ minWidth: 0 }}>
                 <Space direction="vertical" style={{ width: '100%' }} size="large">
-                    <Card title={t('itemDetail.stationImages')} size="small">
+                    <Card
+                        title={t('itemDetail.stationImages')}
+                        size="small"
+                        extra={(
+                            <Space size={8}>
+                                <Text type="secondary" style={{ fontSize: 12 }}>{t('itemDetail.defectDiagnostics')}</Text>
+                                <Switch size="small" checked={showDefectDiagnostics} onChange={setShowDefectDiagnostics} />
+                            </Space>
+                        )}
+                    >
+                        {groupedDefects.unassigned.length > 0 && (
+                            <Alert
+                                type="warning"
+                                showIcon
+                                style={{ marginBottom: 12 }}
+                                message={t('itemDetail.unassignedDefects', { count: groupedDefects.unassigned.length })}
+                                description={t('itemDetail.unassignedDefectsDescription', { stations: unassignedStations })}
+                            />
+                        )}
                         <Row gutter={[16, 16]}>
                             {[
-                                { label: `${t('itemDetail.station')} 1`, path: item.station1ImagePath, station: 1 },
-                                { label: `${t('itemDetail.station')} 2`, path: item.station2ImagePath, station: 2 },
-                                { label: `${t('itemDetail.station')} 3`, path: item.station3ImagePath, station: 3 },
-                            ].map(({ label, path, station }, index) => (
-                                <Col xs={24} xl={8} key={index}>
+                                { label: `${t('itemDetail.station')} 1`, path: item.station1ImagePath, station: 1 as const },
+                                { label: `${t('itemDetail.station')} 2`, path: item.station2ImagePath, station: 2 as const },
+                                { label: `${t('itemDetail.station')} 3`, path: item.station3ImagePath, station: 3 as const },
+                            ].map(({ label, path, station }) => (
+                                <Col xs={24} xl={8} key={station}>
                                     <Card size="small" title={label}>
                                         <SafeImage
                                             imagePath={path}
                                             alt={label}
                                             height="clamp(280px, 42vh, 560px)"
                                             preview={true}
-                                            defects={getDefectsForStation(station)}
+                                            defects={groupedDefects.byStation[station]}
+                                            overlayConfig={overlayConfig ? overlayConfig[station] : null}
+                                            onImageSize={imageSizeHandlers[station]}
                                         />
+                                        {showDefectDiagnostics && (
+                                            <DefectDiagnostics
+                                                defects={groupedDefects.byStation[station]}
+                                                imageSize={imageSizes[station] ?? null}
+                                                config={overlayConfig ? overlayConfig[station] : null}
+                                            />
+                                        )}
                                     </Card>
                                 </Col>
                             ))}
