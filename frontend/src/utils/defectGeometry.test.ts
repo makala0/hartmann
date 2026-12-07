@@ -1,8 +1,10 @@
 import type { Defect } from '../types';
 import {
+    computeDefectArrow,
     computeDefectBox,
     DEFAULT_STATION_OVERLAY,
     groupDefectsByStation,
+    isSmallDefect,
     parseStation,
     StationOverlayConfig,
     toDrawableBox,
@@ -118,5 +120,47 @@ describe('toDrawableBox', () => {
             .toEqual({ left: 98, top: 98, width: 6, height: 6 });
         expect(toDrawableBox({ left: 500, top: 500, width: 0, height: 0 }, image, 6))
             .toEqual({ left: 497, top: 497, width: 6, height: 6 });
+    });
+});
+
+describe('computeDefectArrow', () => {
+    // 1000 px shorter side: small means the larger side is below 40 px.
+    const size = { width: 2000, height: 1000 };
+
+    it('adds no arrow to a defect that is easy to see', () => {
+        expect(computeDefectArrow({ left: 100, top: 100, width: 40, height: 10 }, size)).toBeNull();
+        expect(isSmallDefect({ left: 100, top: 100, width: 39, height: 10 }, size)).toBe(true);
+    });
+
+    it('points at a small defect from the direction of the image centre', () => {
+        const arrow = computeDefectArrow({ left: 95, top: 495, width: 10, height: 10 }, size)!;
+
+        // Defect at (100, 500), image centre at (1000, 500): arrow comes from the right.
+        expect(arrow.head.y).toBeCloseTo(500);
+        expect(arrow.tail.y).toBeCloseTo(500);
+        expect(arrow.head.x).toBeGreaterThan(105);
+        expect(arrow.tail.x - arrow.head.x).toBeCloseTo(120);
+        expect(arrow.lineWidth).toBe(8);
+        expect(arrow.headLength).toBe(32);
+    });
+
+    it('keeps the arrow inside the image for a defect in a corner', () => {
+        const arrow = computeDefectArrow({ left: 1994, top: 994, width: 6, height: 6 }, size)!;
+
+        [arrow.head, arrow.tail].forEach((point) => {
+            expect(point.x).toBeGreaterThanOrEqual(0);
+            expect(point.x).toBeLessThanOrEqual(size.width);
+            expect(point.y).toBeGreaterThanOrEqual(0);
+            expect(point.y).toBeLessThanOrEqual(size.height);
+        });
+        expect(arrow.tail.x).toBeLessThan(arrow.head.x);
+        expect(arrow.tail.y).toBeLessThan(arrow.head.y);
+    });
+
+    it('comes from the upper left for a defect in the image centre', () => {
+        const arrow = computeDefectArrow({ left: 997, top: 497, width: 6, height: 6 }, size)!;
+
+        expect(arrow.tail.x).toBeLessThan(arrow.head.x);
+        expect(arrow.tail.y).toBeLessThan(arrow.head.y);
     });
 });

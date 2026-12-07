@@ -178,3 +178,69 @@ const expandToMinimum = <S extends 'left' | 'top', L extends 'width' | 'height'>
 
     return { [startKey]: clampedStart, [lengthKey]: size } as Record<S | L, number>;
 };
+
+export interface Point {
+    x: number;
+    y: number;
+}
+
+export interface DefectArrow {
+    /** Start of the arrow, away from the defect. */
+    tail: Point;
+    /** Tip of the arrow, just outside the defect box. */
+    head: Point;
+    lineWidth: number;
+    headLength: number;
+}
+
+/** A defect is small when its larger side is below this fraction of the image's shorter side. */
+export const SMALL_DEFECT_RATIO = 0.04;
+const ARROW_LENGTH_RATIO = 0.12;
+const ARROW_GAP_RATIO = 0.015;
+const ARROW_LINE_WIDTH_RATIO = 0.008;
+
+export const isSmallDefect = (box: DefectBox, imageSize: ImageSize): boolean => (
+    Math.max(box.width, box.height) < SMALL_DEFECT_RATIO * Math.min(imageSize.width, imageSize.height)
+);
+
+/**
+ * Arrow pointing at a small (drawn) defect box, so it can be found quickly on a scaled-down image.
+ * The arrow comes from the direction of the image centre, so it stays inside the image.
+ * Returns null for defects that are not small.
+ */
+export const computeDefectArrow = (box: DefectBox, imageSize: ImageSize): DefectArrow | null => {
+    if (!isSmallDefect(box, imageSize)) {
+        return null;
+    }
+
+    const minDimension = Math.min(imageSize.width, imageSize.height);
+    const center = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    let directionX = imageSize.width / 2 - center.x;
+    let directionY = imageSize.height / 2 - center.y;
+    let distance = Math.hypot(directionX, directionY);
+
+    if (distance < 1) {
+        // Defect in the image centre: arrow from the upper left.
+        directionX = -1;
+        directionY = -1;
+        distance = Math.SQRT2;
+    }
+
+    directionX /= distance;
+    directionY /= distance;
+
+    const gap = Math.hypot(box.width, box.height) / 2 + ARROW_GAP_RATIO * minDimension;
+    const length = ARROW_LENGTH_RATIO * minDimension;
+    const clampPoint = (point: Point): Point => ({
+        x: Math.min(Math.max(point.x, 0), imageSize.width),
+        y: Math.min(Math.max(point.y, 0), imageSize.height),
+    });
+    const lineWidth = Math.max(2, ARROW_LINE_WIDTH_RATIO * minDimension);
+
+    return {
+        head: clampPoint({ x: center.x + directionX * gap, y: center.y + directionY * gap }),
+        tail: clampPoint({ x: center.x + directionX * (gap + length), y: center.y + directionY * (gap + length) }),
+        lineWidth,
+        headLength: lineWidth * 4,
+    };
+};
