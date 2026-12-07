@@ -40,6 +40,12 @@ Změna konfigurace vyžaduje jen restart aplikace, ne nový build.
 - Defekt celý mimo snímek nebo s neplatnými čísly se nevykreslí (varování
   v konzoli prohlížeče), aby chybná data nevypadala věrohodně.
 - Velmi malé defekty se kreslí alespoň jako značka 6 × 6 px kolem svého středu.
+- K malému defektu (delší strana pod 4 % kratší strany snímku, např. pod 82 px
+  u snímku 2448 × 2048) se navíc kreslí červená šipka s bílým obrysem, aby ho
+  operátor rychle našel i ve zmenšeném náhledu. Šipka míří k defektu ze směru
+  středu snímku, takže vždy zůstane uvnitř obrázku. Délka a tloušťka šipky se
+  řídí velikostí snímku (12 %, resp. 0,8 % kratší strany). Práh je konstanta
+  `SMALL_DEFECT_RATIO` ve `frontend/src/utils/defectGeometry.ts`.
 
 ## Ověření konfigurace na reálných datech
 

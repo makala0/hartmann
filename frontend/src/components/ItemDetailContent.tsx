@@ -26,6 +26,7 @@ import ItemCommentEditor from './ItemCommentEditor';
 import ItemPrioritySummary from './ItemPrioritySummary';
 import type { Defect, Item } from '../types';
 import { getImageUrl } from '../utils/imageUtils';
+import { createDefectImageUrl } from '../utils/defectCanvas';
 import {
     computeDefectBox,
     DefectBox,
@@ -41,40 +42,6 @@ import { CRITICAL_NOTIFICATIONS_CHANGED_EVENT } from './CriticalNotificationsBan
 const { Text } = Typography;
 
 const isPositiveFinite = (value: number) => Number.isFinite(value) && value > 0;
-
-const DEFECT_STROKE_COLOR = '#ff1f1f';
-const DEFECT_FILL_COLOR = 'rgba(255, 31, 31, 0.12)';
-
-const drawDefectBox = (context: CanvasRenderingContext2D, box: DefectBox) => {
-    context.save();
-    context.strokeStyle = DEFECT_STROKE_COLOR;
-    context.fillStyle = DEFECT_FILL_COLOR;
-    context.lineWidth = Math.max(1, Math.min(4, Math.min(box.width, box.height) / 5));
-    context.fillRect(box.left, box.top, box.width, box.height);
-    context.strokeRect(box.left, box.top, box.width, box.height);
-    context.restore();
-};
-
-const createDefectImageUrl = (
-    image: HTMLImageElement,
-    imageSize: ImageSize,
-    boxes: DefectBox[],
-): string => {
-    const canvas = document.createElement('canvas');
-    canvas.width = imageSize.width;
-    canvas.height = imageSize.height;
-
-    const context = canvas.getContext('2d');
-
-    if (!context) {
-        return image.src;
-    }
-
-    context.drawImage(image, 0, 0, imageSize.width, imageSize.height);
-    boxes.forEach((box) => drawDefectBox(context, box));
-
-    return canvas.toDataURL('image/png');
-};
 
 const getDrawableBoxes = (defects: Defect[], imageSize: ImageSize, config: StationOverlayConfig) => {
     const boxes: DefectBox[] = [];
